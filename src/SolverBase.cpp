@@ -31,7 +31,7 @@ SolverBase::SolverBase(const Grating& grating, const MathOptions& mo, int numThr
 	fourNp2_ = 4*N_ + 2;
 	eightNp4_ = 8*N_ + 4;
 
-	//// All storage below is RAII (std::vector / Eigen); nothing needs manual freeing.
+	// All storage below is RAII (std::vector / Eigen); nothing needs manual freeing.
 	wVectors_.assign(fourNp2_, std::vector<double>(eightNp4_));
 
 	T11_.resize(twoNp1_, twoNp1_);
@@ -44,36 +44,35 @@ SolverBase::SolverBase(const Grating& grating, const MathOptions& mo, int numThr
 	Z_.resize(twoNp1_, twoNp1_);
 	workMatrix_.resize(twoNp1_, twoNp1_);
 
-	/// per-y workspace of the combined ODE (shared by TE and TM)
-	k2_.resize(twoNp1_);
-	toeplitz_.resize(twoNp1_, twoNp1_);
-	combinedState_.resize(static_cast<std::size_t>(fourNp2_) * eightNp4_);
-
 	alpha_.resize(twoNp1_);
 	betaM_.resize(twoNp1_);
 	beta1_.resize(twoNp1_);
 	BM_.resize(twoNp1_);
 
-	//// The derived solver allocates its own buffers and then finishes timing_[0] (time to allocate memory).
+	k2_.resize(twoNp1_);
+	toeplitz_.resize(twoNp1_, twoNp1_);
+	combinedState_.resize(fourNp2_ * eightNp4_);
+
+	// A derived solver may allocate its own buffers and then update timing_[0] (time to allocate memory).
 	timing_[0] = omp_get_wtime() - time_;
 }
 
 void SolverBase::storeTMatrixColumn(const std::vector<double>& w, int j)
 {
-	//// Fill T-matrix at this column. If j >= 2*N+1, we're dealing with the right-side blocks T12_, T22_.
+	// Fill T-matrix at this column. If j >= 2*N+1, we're dealing with the right-side blocks T12_, T22_.
 	if(j >= twoNp1_) {
 		int jj = j - twoNp1_;
 
 		for(int i=0; i<twoNp1_; ++i) {
 			std::complex<double> u_ij(w[2*i], w[2*i+1]);
 			std::complex<double> second_ij(w[fourNp2_ + 2*i], w[fourNp2_ + 2*i + 1]);
-			std::complex<double> temp = second_ij / (betaM_[i] * std::complex<double>(0,1)); //// = second_ij / (i*betaM_n)
+			std::complex<double> temp = second_ij / (betaM_[i] * std::complex<double>(0,1)); // = second_ij / (i*betaM_n)
 
 			T12_(i, jj) = 0.5*(u_ij - temp);
 			T22_(i, jj) = 0.5*(u_ij + temp);
 		}
 	}
-	//// Otherwise we're filling T11, T21. (left-side blocks).
+	// Otherwise we're filling T11, T21. (left-side blocks).
 	else {
 		for(int i=0; i<twoNp1_; ++i) {
 			std::complex<double> u_ij(w[2*i], w[2*i+1]);
@@ -114,7 +113,9 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 
 	time_ = omp_get_wtime();
 
-	//// 1. Setup incidence variables and constants
+	// 1. Setup incidence variables and constants
+	/////////////////////////////////////////
+
 	wl_ = wl;
 	v_1_ = g_.substrateRefractiveIndex(wl_);
 	if(v_1_.real() == 0.0 && v_1_.imag() == 0.0) {
@@ -129,15 +130,17 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 
 	timing_[1] = time_;
 	time_ = omp_get_wtime();
-	timing_[1] = time_ - timing_[1];	//// time to look up refractive index.
+	timing_[1] = time_ - timing_[1];	// time to look up refractive index.
 
-	//// 2. compute all alpha_n and beta1_n, betaM_n.
-	computeAlphaAndBeta(incidenceDeg);	//// (This uses a parallel loop).
+	// 2. compute all alpha_n and beta1_n, betaM_n.
+	///////////////////////////////////
+
+	computeAlphaAndBeta(incidenceDeg);	// (This uses a parallel loop).
 	computeLayers();
 
 	timing_[2] = time_;
 	time_ = omp_get_wtime();
-	timing_[2] = time_ - timing_[2];	//// time to calculate alpha, beta, and layers.
+	timing_[2] = time_ - timing_[2];	// time to calculate alpha, beta, and layers.
 
 	if(printDebugOutput) {
 		std::cout << "\nWavelength wl (um): " << wl_ << std::endl;
@@ -160,20 +163,22 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 		}
 	}
 
-	//// 3. Recursive computation of S-matrix below each layer.
-	//// Handle first layer separately, as a special case.
+	// 3. Recursive computation of S-matrix below each layer.
+	/////////////////////////////////////////////////////////////
+
+	// Handle first layer separately, as a special case.
 	Result::Code status = computeTMatrixBelowLayer(2, printDebugOutput);
 	if(status != Result::Success)
 		return status;
 
 	timing_[3] = time_;
 	time_ = omp_get_wtime();
-	timing_[3] = time_ - timing_[3];	//// timing_[3]: numerical integration.
+	timing_[3] = time_ - timing_[3];	// timing_[3]: numerical integration.
 
-	//// For the first layer, we have Zinv_ = T11_.
-	//// S12_ = T21_ Zinv_^{-1}
-	//// S22_ = Zinv_^{-1}
-
+	// For the first layer, we have Zinv_ = T11_.
+	// S12_ = T21_ Zinv_^{-1}
+	// S22_ = Zinv_^{-1}
+	///////////////
 	Zinv_ = T11_;
 	{
 		Eigen::PartialPivLU<Eigen::MatrixXcd> lu(Zinv_);
@@ -185,16 +190,16 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 				std::cout << "Algebra failure: Zinv_ is singular to working precision below layer 2 (rcond = " << rcond << ")." << std::endl;
 			return Result::AlgebraFailure;
 		}
-		S22_ = lu.inverse();	//// S22_ = Zinv_^{-1}, ie, Z.
+		S22_ = lu.inverse();	// S22_ = Zinv_^{-1}, ie, Z.
 	}
 	S12_ = T21_ * S22_;
 
 	timing_[4] = time_;
 	time_ = omp_get_wtime();
-	timing_[4] = time_ - timing_[4];	//// timing_[4]: matrix calcs.
+	timing_[4] = time_ - timing_[4];	// timing_[4]: matrix calcs.
 
 
-	//// First layer done. Handle subsequent layers
+	// First layer done. Handle subsequent layers
 	for(int m=3; m<M_; ++m) {
 
 		time_ = omp_get_wtime();
@@ -206,14 +211,14 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 
 		time_ = omp_get_wtime();
 
-		//// Zinv_ = T11_ + T12_ S12_.
+		// Zinv_ = T11_ + T12_ S12_.
 		Zinv_ = T11_ + T12_ * S12_;
 
-		//// Invert Zinv_...
+		// Invert Zinv_...
 		{
 			Eigen::PartialPivLU<Eigen::MatrixXcd> lu(Zinv_);
 			double rcond = lu.rcond();
-			if(!(rcond >= PEG_RCOND_FAIL_THRESHOLD)) {	//// also catches NaN
+			if(!(rcond >= PEG_RCOND_FAIL_THRESHOLD)) {	// also catches NaN
 				if(printDebugOutput)
 					std::cout << "Algebra failure: Zinv_ is singular to working precision below layer " << m << " (rcond = " << rcond << ")." << std::endl;
 				return Result::AlgebraFailure;
@@ -223,23 +228,24 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 			Z_ = lu.inverse();
 		}
 
-		//// S12 = (T21 + T22 S12) Z
+		// S12 = (T21 + T22 S12) Z
 		workMatrix_ = T21_ + T22_ * S12_;
 		S12_ = workMatrix_ * Z_;
-		//// S22 = S22 Z
+		// S22 = S22 Z
 		S22_ = S22_ * Z_;
 
 		timing_[4] += omp_get_wtime() - time_;
 	}
 
-	//// 4.  Calculate B_n^M from center column of S matrix * exp(...).
+	// 4.  Calculate B_n^M from center column of S matrix * exp(...).
+	//////////////////////////////////////////////
 	time_ = omp_get_wtime();
 
 	computeBMFromSMatrix();
 
 	timing_[5] = time_;
 	time_ = omp_get_wtime();
-	timing_[5] = time_ - timing_[5];	//// timing_[5]: compute BM_ from S-matrix.
+	timing_[5] = time_ - timing_[5];	// timing_[5]: compute BM_ from S-matrix.
 
 	if(printDebugOutput) {
 		std::cout << "\nBM_:" << std::endl;
@@ -248,7 +254,9 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 		}
 	}
 
-	//// 5. Now we have BM_. Compute efficiency and put into result structure.
+	// 5. Now we have BM_. Compute efficiency and put into result structure.
+	////////////////////////////////////////
+
 	Result result(N_);
 	result.wavelength = wl_;
 	result.incidenceDeg = incidenceDeg;
@@ -264,7 +272,7 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 
 	timing_[6] = time_;
 	time_ = omp_get_wtime();
-	timing_[6] = time_ - timing_[6];	//// timing_[6]: calculate efficiencies from BM_
+	timing_[6] = time_ - timing_[6];	// timing_[6]: calculate efficiencies from BM_
 
 	if(measureTiming_) {
 		std::cout << "Timing Profile:" << std::endl;
@@ -282,7 +290,7 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 	if(printDebugOutput) {
 		std::cout << "Sum of reflected efficiencies: " << effSum << std::endl;
 
-		//// in debugging, let's also compute and sum the transmitted efficiencies:
+		// in debugging, let's also compute and sum the transmitted efficiencies:
 		double a = g_.totalHeight();
 		std::vector<std::complex<double>> A1(twoNp1_);
 		std::vector<double> e_t(twoNp1_);
@@ -307,15 +315,31 @@ Result SolverBase::getEff(double incidenceDeg, double wl, double rmsRoughnessNm,
 
 std::complex<double> SolverBase::complex_sqrt_upperComplexPlane(std::complex<double> z) {
 
-	std::complex<double> w = std::sqrt(z); //// returns w in the right half of the complex plane.
+	std::complex<double> w = std::sqrt(z); // returns w in the right half of the complex plane.
 
 	if(w.imag() < 0) {
-		w = -w;  //// flip to the upper half-plane: e^{i*pi} = -1, same square, opposite branch.
+		// flip to the upper half-plane: e^{i*pi} = -1, same square, opposite branch.
+		w = -w;
 	}
+
 	return w;
 }
 
 Result::Code SolverBase::computeGratingExpansion(double y, std::complex<double>* k2) const {
+
+	double stepsX[PEG_MAX_PROFILE_CROSSINGS];
+	std::complex<double> stepsK2[PEG_MAX_PROFILE_CROSSINGS];
+
+	int numSteps = computeStepsAtY(y, stepsX, stepsK2);
+	if(numSteps < 1)
+		return Result::InvalidGratingFailure;
+
+	computeGratingExpansion(stepsX, stepsK2, numSteps, k2);
+
+	return Result::Success;
+}
+
+int SolverBase::computeStepsAtY(double y, double* stepsX, std::complex<double>* stepsK2) const {
 
 	std::complex<double> k_M(2 * M_PI / wl_, 0);
 	std::complex<double> k_1 = v_1_ * k_M;
@@ -325,22 +349,13 @@ Result::Code SolverBase::computeGratingExpansion(double y, std::complex<double>*
 	std::complex<double> k2_1 = k_1 * k_1;
 	std::complex<double> k2_c = k_c * k_c;
 
-	double stepsX[PEG_MAX_PROFILE_CROSSINGS];
-	std::complex<double> stepsK2[PEG_MAX_PROFILE_CROSSINGS];
-
-	int numSteps = g_.computeK2StepsAtY(y, k2_M, k2_1, k2_c, stepsX, stepsK2);
-	if(numSteps < 1)
-		return Result::InvalidGratingFailure;
-
-	computeGratingExpansion(stepsX, stepsK2, numSteps, k2);
-
-	return Result::Success;
+	return g_.computeK2StepsAtY(y, k2_M, k2_1, k2_c, stepsX, stepsK2);
 }
 
 double SolverBase::conditionNumber(const Eigen::MatrixXcd& A) {
-	//// cond(A) = max(singular values) / min(singular values), 2-norm. Previously incomplete/broken in the GSL version (there was no straightforward way to get a complex matrix norm); Eigen's JacobiSVD gives this directly.
+	// cond(A) = max(singular values) / min(singular values), 2-norm. Previously incomplete/broken in the GSL version (there was no straightforward way to get a complex matrix norm); Eigen's JacobiSVD gives this directly.
 	Eigen::JacobiSVD<Eigen::MatrixXcd> svd(A);
-	const auto& sv = svd.singularValues();	//// already sorted descending.
+	const auto& sv = svd.singularValues();	// already sorted descending.
 	double maxSv = sv(0);
 	double minSv = sv(sv.size()-1);
 	if(minSv == 0)
@@ -364,14 +379,14 @@ void SolverBase::computeAlphaAndBeta(double incidenceDeg)
 		double alpha = k_2 * sin(theta_2) + 2 * M_PI * n / d;
 		alpha_[i] = alpha;
 
-		//// betaM_: rayleigh expansion above grating.
+		// betaM_: rayleigh expansion above grating.
 		double k22minusAn2 = k_2*k_2 - alpha*alpha;
 		if(k22minusAn2 >= 0)
 			betaM_[i] = std::complex<double>(sqrt(k22minusAn2), 0);
 		else
 			betaM_[i] = std::complex<double>(0, sqrt(-k22minusAn2));
 
-		//// beta1_: rayleigh expansion inside grating
+		// beta1_: rayleigh expansion inside grating
 		std::complex<double> k12minusAn2 = k_1*k_1 - alpha*alpha;
 		beta1_[i] = complex_sqrt_upperComplexPlane(k12minusAn2);
 	}
@@ -381,17 +396,17 @@ void SolverBase::computeLayers()
 {
 	double a = g_.totalHeight();
 
-	double magicNumber = 3;//// should be ln(1e15). However, emperically this is not enough to maintain stability (ex: REIXS LEG).  7 = ln(1e3) seems stable for all tests so far.
-	//// Empirical: each layer is thin enough that the largest evanescent exponential grows by about exp(magicNumber) (~20) across it.
+	double magicNumber = 3;// should be ln(1e15). However, emperically this is not enough to maintain stability (ex: REIXS LEG).  7 = ln(1e3) seems stable for all tests so far.
+	// Empirical: each layer is thin enough that the largest evanescent exponential grows by about exp(magicNumber) (~20) across it.
 
-	//// Round UP: assigning the double directly to the int numLayers_ truncated.
+	// Round UP: assigning the double directly to the int numLayers_ truncated.
 	double layers = std::max(std::abs(betaM_[0]), std::abs(betaM_[2*N_])) * a / magicNumber;
 	numLayers_ = std::max(1, static_cast<int>(std::ceil(layers)));
 
 
 	M_ = numLayers_+2;
 
-	y_.resize(M_);	//// y_[0] unused, so that y_m = y_[m], lowest m=1, highest m=M-1.
+	y_.resize(M_);	// y_[0] unused, so that y_m = y_[m], lowest m=1, highest m=M-1.
 
 	for(int m=1; m<M_; ++m) {
 		y_[m] = double(m-1)/numLayers_*a;
@@ -408,13 +423,13 @@ void SolverBase::computeBMFromSMatrix()
 	}
 }
 
-//// computes the fourier expansion of the multistep function given by values stepsK2 at x-axis locations stepsX, and stores in k2.
+// computes the fourier expansion of the multistep function given by values stepsK2 at x-axis locations stepsX, and stores in k2.
 void SolverBase::computeGratingExpansion(const double *stepsX, const std::complex<double> *stepsK2, int numSteps, std::complex<double> *k2) const
 {
 	double d = g_.period();
 	double K = 2*M_PI/d;
 
-	///// \warning assumes numSteps is in [1, PEG_MAX_PROFILE_CROSSINGS]
+	/// \warning assumes numSteps is in [1, PEG_MAX_PROFILE_CROSSINGS]
 
 	if(numSteps == 1) {
 		for(int i=0; i<twoNp1_; ++i)
@@ -448,22 +463,15 @@ void SolverBase::computeGratingExpansion(const double *stepsX, const std::comple
 	}
 }
 
-int SolverBase::computeStepsAtY(double y, double* stepsX, std::complex<double>* stepsK2) const
-{
-	std::complex<double> k_M(2 * M_PI / wl_, 0);
-	std::complex<double> k_1 = v_1_ * k_M;
-	std::complex<double> k_c = v_c_ * k_M;
-
-	return g_.computeK2StepsAtY(y, k_M*k_M, k_1*k_1, k_c*k_c, stepsX, stepsK2);
-}
-
 void SolverBase::buildToeplitz(const std::complex<double>* coeffs, int N, Eigen::MatrixXcd& toeplitz)
 {
-	/// coeffs[p + N] for p in [-N, N]. Entries with |n-m| > N are zero (banded coupling).
-	const int twoNp1 = 2*N + 1;
+	// coeffs[p + N] for p in [-N, N] (2N+1-sized buffer). Entries with |n-m| > N are set to zero: the coupling between orders is banded.
+	int twoNp1 = 2*N + 1;
 	for(int i=0; i<twoNp1; ++i) {
+		int n = i - N;
 		for(int j=0; j<twoNp1; ++j) {
-			int p = (i - N) - (j - N);
+			int m = j - N;
+			int p = n - m;
 			toeplitz(i, j) = (p >= -N && p <= N) ? coeffs[p + N] : std::complex<double>(0,0);
 		}
 	}
@@ -481,8 +489,8 @@ void SolverBase::setIntegrationStartingValues(std::vector<double>& w, int j, int
 
 	w[2*j] = 1.0;
 
+	// TE: second field = u'. TM: second field = w = eps_r^{-1} u'. At m==1 (substrate boundary) eps_r = v_1_^2; at m>1 (vacuum-referenced intermediate boundary, betaM_) eps_r = 1.
 	std::complex<double> second = (m == 1 ? beta1_[j] : betaM_[j]) * std::complex<double>(0, secondRound ? 1 : -1);
-	/// w = eps_r^-1 u' (TM): at the substrate boundary eps_r = v_1_^2.
 	if(m == 1 && secondFieldIsEpsScaled())
 		second /= (v_1_ * v_1_);
 
@@ -492,40 +500,46 @@ void SolverBase::setIntegrationStartingValues(std::vector<double>& w, int j, int
 
 void SolverBase::odeFunctionMatrix(double y, const std::vector<double>& state, std::vector<double>& f)
 {
-	/// Grating expansion and Toeplitz matrix of k^2(y): ONCE per y, shared by all columns.
+	// The grating expansion and the Toeplitz matrix are built ONCE for this y and shared by all fourNp2_ trial columns. Doing this once per y (not once per column per y) is the point of integrating all columns as one ODE.
 	if(computeGratingExpansion(y, k2_.data()) != Result::Success) {
 		std::cout << "ODE: Function Error: Cannot compute grating expansion at y = " << y << std::endl;
 		throw GratingExpansionError{};
 	}
 	buildToeplitz(k2_.data(), N_, toeplitz_);
-	prepareAtY(y);	/// may throw GratingExpansionError (before the parallel region, as OpenMP requires)
 
-	/// One contiguous block of columns per thread. Nothing inside the region may throw.
-	const int nBlocks = std::max(1, std::min(numThreads_, fourNp2_));
+	prepareAtY(y);	// polarization-specific extras (may throw GratingExpansionError)
+
+	// Fine-grained OpenMP parallelism INSIDE one evaluation of the combined ODE: the fourNp2_ trial columns are split into one contiguous block per thread. Nothing in the region throws (expansion errors are raised above), as required for OpenMP.
+	const int nCols = static_cast<int>(state.size()) / eightNp4_;	// all trial columns, or only the first 2N+1 (first layer)
+	const int nBlocks = std::max(1, std::min(numThreads_, nCols));
 
 #pragma omp parallel num_threads(nBlocks) if(nBlocks > 1)
 	{
-		factorizeAtY();	/// polarization-specific; ends with a barrier if it uses sections
+		factorizeAtY();	// every thread of the team calls it; ends with a barrier if it uses omp sections
 
 #pragma omp for schedule(static)
 		for(int b=0; b<nBlocks; ++b) {
-			const int c0 = (fourNp2_ * b) / nBlocks;
-			const int c1 = (fourNp2_ * (b+1)) / nBlocks;
+			const int c0 = (nCols * b) / nBlocks;
+			const int c1 = (nCols * (b+1)) / nBlocks;
 			const int nc = c1 - c0;
 
-			Eigen::MatrixXcd U(twoNp1_, nc), W(twoNp1_, nc), dU, dW;
+			// Unpack this block's columns' [u, second field] out of the flat, concatenated state
+			Eigen::MatrixXcd U(twoNp1_, nc), W(twoNp1_, nc);
 			for(int jj=0; jj<nc; ++jj) {
-				const double* col = state.data() + static_cast<std::size_t>(c0+jj)*eightNp4_;
+				const double* col = state.data() + (c0+jj)*eightNp4_;
 				for(int i=0; i<twoNp1_; ++i) {
 					U(i,jj) = std::complex<double>(col[2*i], col[2*i+1]);
 					W(i,jj) = std::complex<double>(col[fourNp2_ + 2*i], col[fourNp2_ + 2*i + 1]);
 				}
 			}
 
+			// the polarization's own equations
+			Eigen::MatrixXcd dU, dW;
 			columnDerivatives(U, W, dU, dW);
 
+			// Pack this block's results back into the flat derivative vector
 			for(int jj=0; jj<nc; ++jj) {
-				double* col = f.data() + static_cast<std::size_t>(c0+jj)*eightNp4_;
+				double* col = f.data() + (c0+jj)*eightNp4_;
 				for(int i=0; i<twoNp1_; ++i) {
 					col[2*i]              = dU(i,jj).real();
 					col[2*i+1]            = dU(i,jj).imag();
@@ -537,10 +551,11 @@ void SolverBase::odeFunctionMatrix(double y, const std::vector<double>& state, s
 	}
 }
 
-Result::Code SolverBase::integrateAllTrialSolutionsAlongY(std::vector<double>& state, double yStart, double yEnd)
-{
+Result::Code SolverBase::integrateAllTrialSolutionsAlongY(std::vector<double>& state, double yStart, double yEnd) {
+
 	namespace odeint = boost::numeric::odeint;
 
+	// The original GSL implementation used gsl_odeiv2_step_msadams -- an Adams-Moulton multistep method in P(EC)^m *functional iteration* mode, which never actually used the Jacobian. bulirsch_stoer is the closest Boost.Odeint equivalent: adaptive, high-order, and likewise doesn't require a Jacobian.
 	odeint::bulirsch_stoer<std::vector<double>> stepper(integrationTolerance_, integrationTolerance_);
 
 	auto system = [this](const std::vector<double>& s, std::vector<double>& dsdy, double y) {
@@ -565,29 +580,33 @@ Result::Code SolverBase::integrateAllTrialSolutionsAlongY(std::vector<double>& s
 
 Result::Code SolverBase::computeTMatrixBelowLayer(int m, bool printDebugOutput)
 {
-	const char* second = secondFieldName();
+	// The first layer (m == 2) only needs T11_ and T21_ (see getEff()), i.e. the first 2N+1 columns; the other 2N+1 columns would only give T12_ and T22_. All later layers need all 4N+2 columns.
+	const int nCols = (m == 2) ? twoNp1_ : fourNp2_;
+	combinedState_.resize(nCols * eightNp4_);
 
-	for(int j=0; j<fourNp2_; ++j) {
-		std::vector<double>& w = wVectorForP(j);
-		setIntegrationStartingValues(w, j, m-1);
-		std::copy(w.begin(), w.end(), combinedState_.begin() + static_cast<std::size_t>(j)*eightNp4_);
+	// Fill every column's starting values, then integrate all trial solutions as ONE combined ODE instead of nCols independent ones.
+	for(int j=0; j<nCols; ++j) {
+		std::vector<double>& w_arr = wVectorForP(j);
+		setIntegrationStartingValues(w_arr, j, m-1);
+		std::copy(w_arr.begin(), w_arr.end(), combinedState_.begin() + j*eightNp4_);
 
 		if(printDebugOutput && j == 0)
-			printTrialSolution(true, second, w, j);
+			printTrialSolution(true, secondFieldName(), w_arr, j);
 	}
 
 	Result::Code status = integrateAllTrialSolutionsAlongY(combinedState_, y_[m-1], y_[m]);
 	if(status != Result::Success)
 		return status;
 
-	for(int j=0; j<fourNp2_; ++j) {
-		std::vector<double>& w = wVectorForP(j);
-		std::copy(combinedState_.begin() + static_cast<std::size_t>(j)*eightNp4_, combinedState_.begin() + static_cast<std::size_t>(j+1)*eightNp4_, w.begin());
+	for(int j=0; j<nCols; ++j) {
+		std::vector<double>& w_arr = wVectorForP(j);
+		std::copy(combinedState_.begin() + j*eightNp4_, combinedState_.begin() + (j+1)*eightNp4_, w_arr.begin());
 
 		if(printDebugOutput && j == 0)
-			printTrialSolution(false, second, w, j);
+			printTrialSolution(false, secondFieldName(), w_arr, j);
 
-		storeTMatrixColumn(w, j);
+		// The transform formula is the same for both polarizations: this construction is always referenced against betaM_ (vacuum, eps_r=1).
+		storeTMatrixColumn(w_arr, j);
 	}
 
 	return Result::Success;
