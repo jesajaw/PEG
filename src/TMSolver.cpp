@@ -17,7 +17,7 @@ This reworked version contains substantial modifications by Jesaja Weintritt (20
 TMSolver::TMSolver(const Grating& grating, const MathOptions& mo, int numThreads, bool measureTiming)
 	: SolverBase(grating, mo, numThreads, measureTiming)
 {
-	k2Inv_.resize(twoNp1_);
+	k2Inv_.resize(4*N_+1);
 	toeplitzInv_.resize(twoNp1_, twoNp1_);
 
 	timing_[0] = omp_get_wtime() - time_;

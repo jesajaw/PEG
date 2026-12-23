@@ -45,7 +45,7 @@ SolverBase::SolverBase(const Grating& grating, const MathOptions& mo, int numThr
 	workMatrix_.resize(twoNp1_, twoNp1_);
 
 	/// per-y workspace of the combined ODE (shared by TE and TM)
-	k2_.resize(twoNp1_);
+	k2_.resize(4*N_ + 1);
 	toeplitz_.resize(twoNp1_, twoNp1_);
 	combinedState_.resize(static_cast<std::size_t>(fourNp2_) * eightNp4_);
 
@@ -415,11 +415,12 @@ void SolverBase::computeGratingExpansion(const double *stepsX, const std::comple
 	double K = 2*M_PI/d;
 
 	///// \warning assumes numSteps is in [1, PEG_MAX_PROFILE_CROSSINGS]
+	const int M = 2*N_;
 
 	if(numSteps == 1) {
-		for(int i=0; i<twoNp1_; ++i)
+		for(int i=0; i<2*M+1; ++i)
 			k2[i] = std::complex<double>(0,0);
-		k2[N_] = stepsK2[0];
+		k2[M] = stepsK2[0];
 		return;
 	}
 
@@ -428,8 +429,8 @@ void SolverBase::computeGratingExpansion(const double *stepsX, const std::comple
 		sigma[p] = stepsK2[p+1] - stepsK2[p];
 	sigma[numSteps-1] = stepsK2[0] - stepsK2[numSteps-1];
 
-	for(int i=0; i<twoNp1_; ++i) {
-		int n = i - N_;
+	for(int i=0; i<2*M+1; ++i) {
+		int n = i - M;
 
 		if(n == 0) {
 			std::complex<double> f0 = stepsK2[0] * d;
@@ -459,14 +460,10 @@ int SolverBase::computeStepsAtY(double y, double* stepsX, std::complex<double>* 
 
 void SolverBase::buildToeplitz(const std::complex<double>* coeffs, int N, Eigen::MatrixXcd& toeplitz)
 {
-	/// coeffs[p + N] for p in [-N, N]. Entries with |n-m| > N are zero (banded coupling).
 	const int twoNp1 = 2*N + 1;
-	for(int i=0; i<twoNp1; ++i) {
-		for(int j=0; j<twoNp1; ++j) {
-			int p = (i - N) - (j - N);
-			toeplitz(i, j) = (p >= -N && p <= N) ? coeffs[p + N] : std::complex<double>(0,0);
-		}
-	}
+	for(int i=0; i<twoNp1; ++i)
+		for(int j=0; j<twoNp1; ++j)
+			toeplitz(i, j) = coeffs[i - j + 2*N];
 }
 
 void SolverBase::setIntegrationStartingValues(std::vector<double>& w, int j, int m)
